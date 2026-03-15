@@ -316,7 +316,486 @@ delete(timeZone, "PDT")  // Now on Standard Time
 ...............................................
 Printing
 
+Formatted printing in Go uses a style similar to C's printf family but is richer and more general. The functions live in the fmt package and have capitalized names: fmt.Printf, fmt.Fprintf, fmt.Sprintf and so on. The string functions (Sprintf etc.) return a string rather than filling in a provided buffer.
 
+You don't need to provide a format string. For each of Printf, Fprintf and Sprintf there is another pair of functions, for instance Print and Println. These functions do not take a format string but instead generate a default format for each argument. The Println versions also insert a blank between arguments and append a newline to the output while the Print versions add blanks only if the operand on neither side is a string. In this example each line produces the same output.
 
+fmt.Printf("Hello %d\n", 23)
+fmt.Fprint(os.Stdout, "Hello ", 23, "\n")
+fmt.Println("Hello", 23)
+fmt.Println(fmt.Sprint("Hello ", 23))
 
+The formatted print functions fmt.Fprint and friends take as a first argument any object that implements the io.Writer interface; the variables os.Stdout and os.Stderr are familiar instances.
 
+If the task is...       ,Use this function                                ,Why?
+---------------------------------------------------------------------------------------------------------------------------
+Simple Debugging        ,fmt.Println(x)                                   ,"Quick, easy, adds a newline."
+Building a Message      ,"msg := fmt.Sprintln(""Hi"", name)"              ,"Saves ""Hi Bob"" into msg."
+Money/Math              ,"fmt.Printf(""$%.2f"", price)"                   ,Forces 2 decimal places.
+Logging to a File       ,"fmt.Fprintln(myFile, ""Log entry"")"            ,Sends the text to the file.
+Complex Sentences       ,"fmt.Printf(""%s has %d apples"", name, count)"  ,Much easier to read than adding strings together.
+
+Here things start to diverge from C. First, the numeric formats such as %d do not take flags for signedness or size; instead, the printing routines use the type of the argument to decide these properties.
+
+var x uint64 = 1<<64 - 1
+fmt.Printf("%d %x; %d %x\n", x, x, int64(x), int64(x))
+
+prints
+
+18446744073709551615 ffffffffffffffff; -1 -1
+
+%d with x (uint64): Go sees x is unsigned. It prints the massive positive number: 18446744073709551615.
+%x with x (uint64): Prints the hex value: ffffffffffffffff.
+%d with int64(x): You explicitly cast x to a signed integer. In signed 64-bit math, that same string of "1" bits represents -1. Go sees the type is now int64, so it prints: -1.
+%x with int64(x): Prints the hex: ffffffffffffffff (the bits are the same, just the interpretation changed).
+
+Why is this better?
+
+It prevents common bugs. In Go, you don't have to remember if a variable is "long" or "short" or "unsigned" when writing your Printf statements.
+
+Standard Integers: Always use %d.
+Hexadecimal: Always use %x.
+Floating Point: Always use %f.
+
+The "Ultimate" Go Verb: %v
+
+If you just want the default conversion, such as decimal for integers, you can use the catchall format %v (for “value”); the result is exactly what Print and Println would produce. Moreover, that format can print any value, even arrays, slices, structs, and maps. Here is a print statement for the time zone map defined in the previous section.
+
+fmt.Printf("%v\n", timeZone)  // or just fmt.Println(timeZone)
+which gives output:
+
+map[CST:-21600 EST:-18000 MST:-25200 PST:-28800 UTC:0]
+
+If you pass it a string, it prints a string.
+If you pass it an integer, it prints an integer.
+If you pass it a complex Struct, it prints the whole Struct.
+
+The %v Family
+
+Think of these as your "I just want to see what's inside" tools:
+
+%v: The basic value.
+%+v: The value + the field names (essential for Structs).
+%#v: The "Go Syntax" view. It shows you exactly how you would write that variable in code.
+
+example 1 -
+When printing a struct, the modified format %+v annotates the fields of the structure with their names, and for any value the alternate format %#v prints the value in full Go syntax.
+
+type T struct {
+    a int
+    b float64
+    c string
+}
+t := &T{ 7, -2.35, "abc\tdef" }
+fmt.Printf("%v\n", t)
+fmt.Printf("%+v\n", t)
+fmt.Printf("%#v\n", t)
+fmt.Printf("%#v\n", timeZone)
+
+&{7 -2.35 abc   def}
+&{a:7 b:-2.35 c:abc     def}
+&main.T{a:7, b:-2.35, c:"abc\tdef"}
+map[string]int{"CST":-21600, "EST":-18000, "MST":-25200, "PST":-28800, "UTC":0}
+
+(Note the ampersands.) That quoted string format is also available through %q when applied to a value of type string or []byte. The alternate format %#q will use backquotes instead if possible. (The %q format also applies to integers and runes, producing a single-quoted rune constant.) Also, %x works on strings, byte arrays and byte slices as well as on integers, generating a long hexadecimal string, and with a space in the format (% x) it puts spaces between the bytes.
+
+Another handy format is %T, which prints the type of a value.
+
+fmt.Printf("%T\n", timeZone)
+
+map[string]int
+
+example 2 -
+
+type User struct {
+    ID    int
+    Name  string
+    Admin bool
+}
+
+u := User{1, "Alice", true}
+
+fmt.Printf("%v\n", u)   // Output: {1 Alice true}
+fmt.Printf("%+v\n", u)  // Output: {ID:1 Name:Alice Admin:true}
+fmt.Printf("%#v\n", u)  // Output: main.User{ID:1, Name:"Alice", Admin:true}
+
+If you want to control the default format for a custom type, all that's required is to define a method with the signature String() string on the type. For our simple type T, that might look like this.
+
+func (t *T) String() string {
+    return fmt.Sprintf("%d/%g/%q", t.a, t.b, t.c)
+}
+fmt.Printf("%v\n", t)
+
+to print in the format
+
+7/-2.35/"abc\tdef"
+
+(If you need to print values of type T as well as pointers to T, the receiver for String must be of value type; this example used a pointer because that's more efficient and idiomatic for struct types. See the section below on pointers vs. value receivers for more information.)
+
+type T struct { a int }
+
+func (t *T) String() string { 
+    return "I am a pointer!" 
+}
+
+func main() {
+    tVal := T{7}
+    tPtr := &T{7}
+
+    // This works (Syntactic Sugar)
+    fmt.Println(tVal.String()) 
+
+    // This FAILS to compile
+    var s fmt.Stringer
+    s = tVal // ERROR: T does not implement fmt.Stringer (String method has pointer receiver)
+
+    // This WORKS
+    s = tPtr // SUCCESS: *T implements fmt.Stringer
+}
+
+Go is a "friendly" language. If you have a regular value t and call t.String(), Go looks at the type and says: "I see you have a value, but this method needs a pointer. I’ll just grab the address of t for you automatically." Go effectively turns t.String() into (&t).String().
+
+Go is a "friendly" language. If you have a regular value t and call t.String(), Go looks at the type and says: "I see you have a value, but this method needs a pointer. I’ll just grab the address of t for you automatically."
+
+Go effectively turns t.String() into (&t).String().
+
+When you try to do s = tVal, you aren't calling a method anymore. You are trying to put the object into a box (the interface s). The compiler refuses to do the "automatic pointer conversion" when assigning to an interface. It requires the type to perfectly match the requirement.
+
+Our String method is able to call Sprintf because the print routines are fully reentrant and can be wrapped this way. There is one important detail to understand about this approach, however: don't construct a String method by calling Sprintf in a way that will recur into your String method indefinitely. This can happen if the Sprintf call attempts to print the receiver directly as a string, which in turn will invoke the method again. It's a common and easy mistake to make, as this example shows.
+
+type MyString string
+
+func (m MyString) String() string {
+    return fmt.Sprintf("MyString=%s", m) // Error: will recur forever.
+}
+
+It's also easy to fix: convert the argument to the basic string type, which does not have the method.
+
+type MyString string
+func (m MyString) String() string {
+    return fmt.Sprintf("MyString=%s", string(m)) // OK: note conversion.
+}
+
+Another printing technique is to pass a print routine's arguments directly to another such routine. The signature of Printf uses the type ...interface{} for its final argument to specify that an arbitrary number of parameters (of arbitrary type) can appear after the format.
+
+func Printf(format string, v ...interface{}) (n int, err error) {
+
+Within the function Printf, v acts like a variable of type []interface{} but if it is passed to another variadic function, it acts like a regular list of arguments. Here is the implementation of the function log.Println we used above. It passes its arguments directly to fmt.Sprintln for the actual formatting.
+
+with writing ...interface{} AT THE END, one can pass as many parametes as one wants, any is an alias of interface{} so ...any also works.
+
+// Println prints to the standard logger in the manner of fmt.Println.
+func Println(v ...interface{}) {
+    std.Output(2, fmt.Sprintln(v...))  // Output takes parameters (int, string)
+}
+
+v... is an unpacker
+...v is a packer, It takes individual arguments and packs them into a slice.
+
+There's even more to printing than we've covered here. See the godoc documentation for package fmt for the details.
+
+By the way, a ... parameter can be of a specific type, for instance ...int for a min function that chooses the least of a list of integers:
+
+func Min(a ...int) int {
+    min := int(^uint(0) >> 1)  // largest int
+    for _, i := range a {
+        if i < min {
+            min = i
+        }
+    }
+    return min
+}
+
+................................................
+Append
+
+Now we have the missing piece we needed to explain the design of the append built-in function. The signature of append is different from our custom Append function above. Schematically, it's like this:
+
+func append(slice []T, elements ...T) []T
+where T is a placeholder for any given type. You can't actually write a function in Go where the type T is determined by the caller. That's why append is built in: it needs support from the compiler.
+
+What append does is append the elements to the end of the slice and return the result. The result needs to be returned because, as with our hand-written Append, the underlying array may change. This simple example
+
+x := []int{1,2,3}
+x = append(x, 4, 5, 6)
+fmt.Println(x)
+prints [1 2 3 4 5 6]. So append works a little like Printf, collecting an arbitrary number of arguments.
+
+// This is what you would HAVE to write
+func MyBadAppend(slice []interface{}, element interface{}) []interface{} {
+    return append(slice, element)
+}
+The Problem: If you pass a []int into this, Go will complain. It doesn't see a "Slice of Integers" as a "Slice of Interfaces." You would have to manually convert every single element. 
+
+Here is how you would write a "Generic Append" today that actually works for []int, []string, or anything else:
+
+// [T any] tells the compiler: "T will be decided by the caller"
+func MyCustomAppend[T any](slice []T, elements ...T) []T {
+    // You can now use 'slice' and 'elements' as the EXACT same type
+    return append(slice, elements...)
+}
+
+But what if we wanted to do what our Append does and append a slice to a slice? Easy: use ... at the call site, just as we did in the call to Output above. This snippet produces identical output to the one above.
+
+x := []int{1,2,3}
+y := []int{4,5,6}
+x = append(x, y...)
+fmt.Println(x)
+Without that ..., it wouldn't compile because the types would be wrong; y is not of type int.
+
+....................................................
+Initialization
+
+Although it doesn't look superficially very different from initialization in C or C++, initialization in Go is more powerful. Complex structures can be built during initialization and the ordering issues among initialized objects, even among different packages, are handled correctly.
+
+Constants¶
+Constants in Go are just that—constant. They are created at compile time, even when defined as locals in functions, and can only be numbers, characters (runes), strings or booleans. Because of the compile-time restriction, the expressions that define them must be constant expressions, evaluatable by the compiler. For instance, 1<<3 is a constant expression, while math.Sin(math.Pi/4) is not because the function call to math.Sin needs to happen at run time.
+
+In Go, enumerated constants are created using the iota enumerator. Since iota can be part of an expression and expressions can be implicitly repeated, it is easy to build intricate sets of values.
+
+type ByteSize float64
+
+const (
+    _           = iota // ignore first value by assigning to blank identifier
+    KB ByteSize = 1 << (10 * iota)
+    MB
+    GB
+    TB
+    PB
+    EB
+    ZB
+    YB
+)
+
+The ability to attach a method such as String to any user-defined type makes it possible for arbitrary values to format themselves automatically for printing. Although you'll see it most often applied to structs, this technique is also useful for scalar types such as floating-point types like ByteSize.
+
+func (b ByteSize) String() string {
+    switch {
+    case b >= YB:
+        return fmt.Sprintf("%.2fYB", b/YB)
+    case b >= ZB:
+        return fmt.Sprintf("%.2fZB", b/ZB)
+    case b >= EB:
+        return fmt.Sprintf("%.2fEB", b/EB)
+    case b >= PB:
+        return fmt.Sprintf("%.2fPB", b/PB)
+    case b >= TB:
+        return fmt.Sprintf("%.2fTB", b/TB)
+    case b >= GB:
+        return fmt.Sprintf("%.2fGB", b/GB)
+    case b >= MB:
+        return fmt.Sprintf("%.2fMB", b/MB)
+    case b >= KB:
+        return fmt.Sprintf("%.2fKB", b/KB)
+    }
+    return fmt.Sprintf("%.2fB", b)
+}
+
+The expression YB prints as 1.00YB, while ByteSize(1e13) prints as 9.09TB.
+
+The use here of Sprintf to implement ByteSize's String method is safe (avoids recurring indefinitely) not because of a conversion but because it calls Sprintf with %f, which is not a string format: Sprintf will only call the String method when it wants a string, and %f wants a floating-point value.
+
+If you had accidentally used %s or %v inside that String() method to print b, you would have created an infinite loop (recursion), causing your program to crash with a stack overflow.
+The %f Verb: This tells fmt "I need a floating-point number." Since ByteSize is based on float64, fmt simply pulls the underlying numeric value and formats it. It does not look for a String() method because it isn't looking for a string.
+
+Variables¶
+Variables can be initialized just like constants but the initializer can be a general expression computed at run time.
+
+var (
+    home   = os.Getenv("HOME")
+    user   = os.Getenv("USER")
+    gopath = os.Getenv("GOPATH")
+)
+
+The init function¶
+Finally, each source file can define its own niladic init function to set up whatever state is required. (Actually each file can have multiple init functions.) And finally means finally: init is called after all the variable declarations in the package have evaluated their initializers, and those are evaluated only after all the imported packages have been initialized.
+
+Besides initializations that cannot be expressed as declarations, a common use of init functions is to verify or repair correctness of the program state before real execution begins.
+
+Niladic refers to a function, operator, or method in computer programming that takes zero arguments (parameters) and must be invoked without parentheses. They are common in languages like APL and in database functions, where they are used to query information without requiring parameters. Examples: systemDate, totalRows, or a parameterless method Main() are considered niladic.
+
+The init function¶
+Finally, each source file can define its own niladic init function to set up whatever state is required. (Actually each file can have multiple init functions.) And finally means finally: init is called after all the variable declarations in the package have evaluated their initializers, and those are evaluated only after all the imported packages have been initialized.
+
+Besides initializations that cannot be expressed as declarations, a common use of init functions is to verify or repair correctness of the program state before real execution begins.
+
+func init() {
+    if user == "" {
+        log.Fatal("$USER not set")
+    }
+    if home == "" {
+        home = "/home/" + user
+    }
+    if gopath == "" {
+        gopath = home + "/go"
+    }
+    // gopath may be overridden by --gopath flag on command line.
+    flag.StringVar(&gopath, "gopath", gopath, "override default GOPATH")
+
+Here is the hierarchy of how a Go program wakes up:
+
+1)Imported Packages: If your main package imports fmt and os, those packages are initialized first (recursively).
+2)Package-Level Variables: Variables declared at the top of your file (e.g., var DB *sql.DB) are evaluated and assigned their values.
+3)init Functions: Only after variables are set, every init() function in every file of the package is executed.
+4)main.main(): Finally, the main entry point of your program runs.
+
+........................................................
+Methods
+
+In Go
+, a method is essentially a function that is attached to a specific type.
+
+Pointers vs. Values¶
+As we saw with ByteSize, methods can be defined for any named type (except a pointer or an interface); the receiver does not have to be a struct.
+
+In the discussion of slices above, we wrote an Append function. We can define it as a method on slices instead. To do this, we first declare a named type to which we can bind the method, and then make the receiver for the method a value of that type.
+
+type ByteSlice []byte
+
+func (slice ByteSlice) Append(data []byte) []byte {
+    // Body exactly the same as the Append function defined above.
+}
+This still requires the method to return the updated slice. We can eliminate that clumsiness by redefining the method to take a pointer to a ByteSlice as its receiver, so the method can overwrite the caller's slice.
+
+func (p *ByteSlice) Append(data []byte) {
+    slice := *p
+    // Body as above, without the return.
+    *p = slice
+}
+
+if we use "slice ByteSlice" as the reciever, it recieves the header's copy, which means changes made to the slice's element will be reftected, but if you change the capacity, it will not change the capacity of the original slice
+If you use append or change the length/capacity, the change will NOT be reflected in the original.
+Why: append updates the length and capacity fields. These fields live inside the header. Since the function has a copy of the header, it updates its own copy's length, but the original header's length remains the same.
+append will add the element to the underlying array if there is room (capacity). But, the original caller will still think the slice is the old size.
+
+By using *p, the method has the power to reach back into the caller’s scope and replace the entire slice header
+
+In fact, we can do even better. If we modify our function so it looks like a standard Write method, like this,
+
+func (p *ByteSlice) Write(data []byte) (n int, err error) {
+    slice := *p
+    // Again as above.
+    *p = slice
+    return len(data), nil
+}
+then the type *ByteSlice satisfies the standard interface io.Writer, which is handy. For instance, we can print into one.
+
+    var b ByteSlice
+    fmt.Fprintf(&b, "This hour has %d days\n", 7)
+
+The Signature Matters: If you named the method WriteString instead of Write, or forgot to return the error, it wouldn't satisfy io.Writer.
+
+We pass the address of a ByteSlice because only *ByteSlice satisfies io.Writer. The rule about pointers vs. values for receivers is that value methods can be invoked on pointers and values, but pointer methods can only be invoked on pointers.
+
+This rule arises because pointer methods can modify the receiver; invoking them on a value would cause the method to receive a copy of the value, so any modifications would be discarded. The language therefore disallows this mistake. There is a handy exception, though. When the value is addressable, the language takes care of the common case of invoking a pointer method on a value by inserting the address operator automatically. In our example, the variable b is addressable, so we can call its Write method with just b.Write. The compiler will rewrite that to (&b).Write for us.
+
+By the way, the idea of using Write on a slice of bytes is central to the implementation of bytes.Buffer.
+
+the rule they are talking about - If a method is designed to modify data (a pointer method), Go insists that you give it a pointer.
+
+The "Handy Exception" only works when you use the . (dot). It does not work when you try to pass a variable into an Interface.
+Consistency: This is why Go doesn't have a -> operator like C++. It uses the "Handy Exception" to make everything look like a . while handling the pointers behind the scenes.
+
+.............................................................
+Interfaces and other types
+
+Interfaces
+
+Interfaces in Go provide a way to specify the behavior of an object: if something can do this, then it can be used here. 
+
+We've seen a couple of simple examples already; custom printers can be implemented by a String method while Fprintf can generate output to anything with a Write method. Interfaces with only one or two methods are common in Go code, and are usually given a name derived from the method, such as io.Writer for something that implements Write.
+
+A type can implement multiple interfaces. For instance, a collection can be sorted by the routines in package sort if it implements sort.Interface, which contains Len(), Less(i, j int) bool, and Swap(i, j int), and it could also have a custom formatter. In this contrived example Sequence satisfies both.
+
+type Sequence []int
+
+// Methods required by sort.Interface.
+func (s Sequence) Len() int {
+    return len(s)
+}
+func (s Sequence) Less(i, j int) bool {
+    return s[i] < s[j]
+}
+func (s Sequence) Swap(i, j int) {
+    s[i], s[j] = s[j], s[i]
+}
+
+// Copy returns a copy of the Sequence.
+func (s Sequence) Copy() Sequence {
+    copy := make(Sequence, 0, len(s))
+    return append(copy, s...)
+}
+
+// Method for printing - sorts the elements before printing.
+func (s Sequence) String() string {
+    s = s.Copy() // Make a copy; don't overwrite argument.
+    sort.Sort(s)
+    str := "["
+    for i, elem := range s { // Loop is O(N²); will fix that in next example. Every time you add to a string with +=, Go creates a brand new string and copies the old content into it.
+        if i > 0 {
+            str += " "
+        }
+        str += fmt.Sprint(elem)
+    }
+    return str + "]"
+}
+
+Go doesn't care about "what an object is" (its data); it only cares about "what an object can do" (its behavior).
+
+Conversions
+
+The String method of Sequence is recreating the work that Sprint already does for slices. (It also has complexity O(N²), which is poor.) We can share the effort (and also speed it up) if we convert the Sequence to a plain []int before calling Sprint.
+
+func (s Sequence) String() string {
+    s = s.Copy()
+    sort.Sort(s)
+    return fmt.Sprint([]int(s))
+}
+This method is another example of the conversion technique for calling Sprintf safely from a String method. Because the two types (Sequence and []int) are the same if we ignore the type name, it's legal to convert between them. The conversion doesn't create a new value, it just temporarily acts as though the existing value has a new type. (There are other legal conversions, such as from integer to floating point, that do create a new value.)
+
+Go philosophy: Types are just lenses. The data (the underlying array of integers) stays exactly the same in memory, but by "casting" it into different types, you gain access to different "toolkits" (methods) attached to those types.
+
+Zero Memory Cost: Converting s to sort.IntSlice(s) does not copy the integers. It just changes how the compiler looks at the slice header.
+
+In computer science, these terms are often used interchangeably, but in Go, there is a very specific technical distinction. The core difference is whether you are changing the data itself (Convert) or just changing how you look at the data (Cast/Type Conversion). In Go, we use the same syntax as a conversion, but when the underlying types are the same, it behaves like a "Cast."
+
+Interface conversions and type assertions
+
+Type switches are a form of conversion: they take an interface and, for each case in the switch, in a sense convert it to the type of that case. Here's a simplified version of how the code under fmt.Printf turns a value into a string using a type switch. If it's already a string, we want the actual string value held by the interface, while if it has a String method we want the result of calling the method.
+
+type Stringer interface {
+    String() string
+}
+
+var value interface{} // Value provided by caller.
+switch str := value.(type) {
+case string:
+    return str
+case Stringer:
+    return str.String()
+}
+The first case finds a concrete value; the second converts the interface into another interface. It's perfectly fine to mix types this way.
+
+What if there's only one type we care about? If we know the value holds a string and we just want to extract it? A one-case type switch would do, but so would a type assertion. A type assertion takes an interface value and extracts from it a value of the specified explicit type. The syntax borrows from the clause opening a type switch, but with an explicit type rather than the type keyword:
+
+value.(typeName)
+and the result is a new value with the static type typeName. That type must either be the concrete type held by the interface, or a second interface type that the value can be converted to. To extract the string we know is in the value, we could write:
+
+str := value.(string)
+But if it turns out that the value does not contain a string, the program will crash with a run-time error. To guard against that, use the "comma, ok" idiom to test, safely, whether the value is a string:
+
+str, ok := value.(string)
+if ok {
+    fmt.Printf("string value is: %q\n", str)
+} else {
+    fmt.Printf("value is not a string\n")
+}
+If the type assertion fails, str will still exist and be of type string, but it will have the zero value, an empty string.
+
+As an illustration of the capability, here's an if-else statement that's equivalent to the type switch that opened this section.
+
+if str, ok := value.(string); ok {
+    return str
+} else if str, ok := value.(Stringer); ok {
+    return str.String()
+}
